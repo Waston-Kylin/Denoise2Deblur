@@ -49,11 +49,7 @@ without access to ground-truth images.
 For image denoising ($A=I$), existing self-supervised methods establish the following risk decomposition under appropriate statistical assumptions and $\mathcal{J}$-invariance:
 
 $$
-\mathbb{E}\|F_\theta(y)-y\|_2^2
-=
-\mathbb{E}\|F_\theta(y)-u\|_2^2
-+
-\mathbb{E}\|n\|_2^2.
+\mathbb{E}\|F_\theta(y)-y\|_2^2=\mathbb{E}\|F_\theta(y)-u\|_2^2+\mathbb{E}\|n\|_2^2.
 $$
 
 However, when $A \neq I$, this theoretical guarantee cannot be directly transferred to the image-domain reconstruction risk.
