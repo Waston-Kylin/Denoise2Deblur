@@ -1,0 +1,13 @@
+# Dependencies & build output
+node_modules/
+__pycache__/
+/dist/
+target/
+build/
+
+# Env & local files
+.env
+*.log
+
+# OS files
+.DS_Store
