@@ -1,0 +1,45 @@
+{
+  "noise2self": {
+    "repository": "czbiohub-sf/noise2self",
+    "commit": "b306ca7ee1a8e1d4c4ad8f3a081b6e81c2c8f37d",
+    "files": [
+      "LICENSE",
+      "mask.py",
+      "models/dncnn.py",
+      "notebooks/Single-Shot Denoising.ipynb"
+    ],
+    "notebook_outputs_removed": true
+  },
+  "self2self": {
+    "repository": "scut-mingqinchen/Self2Self",
+    "commit": "a512a2ee6bb82d5b87772035b9331e6a57e36477",
+    "files": [
+      "LICENSE",
+      "network/Punet.py",
+      "network/pconv_layer.py",
+      "demo_denoising.py"
+    ],
+    "notebook_outputs_removed": true
+  },
+  "noise2void": {
+    "repository": "juglab/n2v",
+    "commit": "c61b3b47c5cacc533f7e0e3db7cefab139d7b62a",
+    "files": [
+      "LICENSE.txt",
+      "n2v/models/n2v_config.py",
+      "n2v/nets/unet.py",
+      "n2v/internals/N2V_DataWrapper.py",
+      "n2v/nets/unet_blocks.py",
+      "n2v/utils/n2v_utils.py",
+      "n2v/internals/n2v_losses.py",
+      "examples/2D/denoising2D_BSD68/BSD68_reproducibility.ipynb"
+    ],
+    "notebook_outputs_removed": true,
+    "csbdeep_conv_block_source": {
+      "repository": "CSBDeep/CSBDeep",
+      "path": "csbdeep/internals/blocks.py",
+      "blob_sha": "b678b6e81f60b6382219bb2cd46b9c55c6fec1a8",
+      "local_excerpt": "csbdeep_conv_block2.txt"
+    }
+  }
+}

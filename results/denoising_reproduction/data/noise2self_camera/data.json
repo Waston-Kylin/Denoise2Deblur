@@ -1,0 +1,12 @@
+{
+  "source": "skimage.data.camera",
+  "shape": [
+    512,
+    512
+  ],
+  "seed": 3,
+  "sigma_in_0_1_units": 0.1,
+  "noise_clipped_to_0_1": true,
+  "noisy_psnr_db": 20.45551630667102,
+  "clean_image_usage": "evaluation only"
+}

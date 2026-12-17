@@ -1,0 +1,11 @@
+{
+  "observed_psnr_db": 20.45551630667102,
+  "reconstructed_psnr_db": 28.859208979014454,
+  "observed_ssim": 0.2964994382546443,
+  "reconstructed_ssim": 0.7694957437049502,
+  "steps": 30000,
+  "inference_samples": 100,
+  "training_seconds": 1024.7319828970358,
+  "inference_seconds": 0.860088806017302,
+  "peak_gpu_memory_mib": 1346.861328125
+}

@@ -1,0 +1,24 @@
+Source https://api.github.com/repos/CSBDeep/CSBDeep/git/blobs/b678b6e81f60b6382219bb2cd46b9c55c6fec1a8
+def conv_block2(n_filter, n1, n2,
+                activation="relu",
+                border_mode="same",
+                dropout=0.0,
+                batch_norm=False,
+                init="glorot_uniform",
+                **kwargs):
+
+    def _func(lay):
+        if batch_norm:
+            s = Conv2D(n_filter, (n1, n2), padding=border_mode, kernel_initializer=init, **kwargs)(lay)
+            s = BatchNormalization()(s)
+            s = Activation(activation)(s)
+        else:
+            s = Conv2D(n_filter, (n1, n2), padding=border_mode, kernel_initializer=init, activation=activation, **kwargs)(lay)
+        if dropout is not None and dropout > 0:
+            s = Dropout(dropout)(s)
+        return s
+
+    return _func
+
+
+

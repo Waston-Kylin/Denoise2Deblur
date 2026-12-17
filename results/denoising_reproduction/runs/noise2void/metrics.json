@@ -1,0 +1,10 @@
+{
+  "noisy_psnr_db": 20.45551630667102,
+  "denoised_psnr_db": 26.410327053991047,
+  "noisy_ssim": 0.2964994382546443,
+  "denoised_ssim": 0.6299324338172144,
+  "best_epoch": 10,
+  "best_validation_loss": 0.10626978427171707,
+  "training_seconds": 161.0643243599916,
+  "peak_gpu_memory_mib": 1204.30908203125
+}

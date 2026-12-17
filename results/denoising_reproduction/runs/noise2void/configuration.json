@@ -1,0 +1,28 @@
+{
+  "method": "Noise2Void single-image baseline, PyTorch port",
+  "reference_commit": "c61b3b47c5cacc533f7e0e3db7cefab139d7b62a",
+  "architecture": "n2v two-level U-Net, base 32, kernel 5, BatchNorm, linear output, no residual",
+  "parameters": 795969,
+  "epochs": 10,
+  "steps_per_epoch": 400,
+  "total_steps": 4000,
+  "batch_size": 128,
+  "learning_rate": 0.0004,
+  "seed": 3,
+  "patch_size": 64,
+  "mask_box_size": 8,
+  "actual_mask_percent": 1.5625,
+  "manipulator": "uniform_withCP, radius 5, includes center candidate",
+  "normalization": {
+    "mean": 0.5086449980735779,
+    "std": 0.2981596887111664
+  },
+  "loss": "MSE averaged over selected pixels, in normalized units",
+  "validation": "128 fixed noisy patches and masks from the same image; spatial overlap with training is possible",
+  "checkpoint_selection": "minimum masked validation loss",
+  "inference": "single full-image pass, denormalized and clipped to [0,1]",
+  "protocol": "single-image basic reproduction; the author's BSD68 dataset benchmark uses a different data and architecture configuration",
+  "data": "/data1/development/image-process/data/noise2self_camera/images.npz",
+  "torch": "2.11.0+cu130",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Workstation Edition"
+}
