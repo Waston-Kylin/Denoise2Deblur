@@ -30,9 +30,9 @@ $$
 When **$A \neq I$**, however, extending self-supervised learning faces fundamental theoretical obstacles (analyzed in detail in Sections 2–3 of the [Project Report](./doc/report.pdf)):
 
 1. **Biased Observation Target**: $\mathbb{E}[y \mid u] = Au \neq u$; standard pixel-wise blind-spot losses converge to the degraded signal $Au$ rather than $u$.
-2. **Degenerate Data Consistency & Noise Amplification**: Minimizing $\|AF_\theta(y) - y\|_2^2$ directly allows $F_\theta(y) = A^{-1}y = u + A^{-1}n$, severely amplifying noise along small singular values while leaving null-space components $\ker(A)$ unidentifiable.
-3. **Measurement- vs. Image-Domain Risk Mismatch**: Even with held-out measurements $y_J$, the measurement error $\|A_J(\hat{u} - u)\|_2^2 = \sum_{i=1}^r \sigma_i^2 c_i^2$ down-weights high-frequency image errors by squared singular values $\sigma_i^2 \ll 1$ (see the [Interactive SVD Analysis](./doc/singular_value.html)).
-4. **Correlated Noise & Masking Ill-Conditioning**: Linear pre-reconstructions $z = By$ introduce spatial noise correlation ($\operatorname{Cov}(Bn \mid u) = \tau^2 BB^\top$), while masking measurements enlarges the null space ($\ker(A) \subseteq \ker(A_{J^c})$).
+2. **Degenerate Data Consistency & Noise Amplification**: Minimizing $\|AF_{\theta(y)} - y\|_ 2^2$ directly allows $F_\theta(y) = A^{-1}y = u + A^{-1}n$, severely amplifying noise along small singular values while leaving null-space components $\ker(A)$ unidentifiable.
+3. **Measurement- vs. Image-Domain Risk Mismatch**: Even with held-out measurements $y_J$, the measurement error $\|A_J(\hat{u} - u)\|_ 2^2 = \sum_{i=1}^r \sigma_i^2 c_i^2$ down-weights high-frequency image errors by squared singular values $\sigma_i^2 \ll 1$ (see the [Interactive SVD Analysis](./doc/singular_value.html)).
+4. **Correlated Noise & Masking Ill-Conditioning**: Linear pre-reconstructions $z = By$ introduce spatial noise correlation ($Cov(Bn \mid u) = \tau^2 BB^ {\top} $), while masking measurements enlarges the null space ($\ker(A) \subseteq \ker(A_{J^c}) $).
 
 ## Method Overview
 
@@ -40,12 +40,12 @@ To address high-frequency loss attenuation and inverse noise amplification in **
 
 - **Regularized Linear Inversion & Scaled Residual Learning**: Instead of unconstrained inversion, we compute a frequency-domain Tikhonov/Wiener regularized inverse $Wz$:
 
-  $$
-  \mathcal{F}(Wz)(\omega) = \frac{\overline{K(\omega)}}{|K(\omega)|^2 + \lambda(\omega)} \mathcal{F}(z)(\omega),
-  $$
+$$
+\mathcal{F}(Wz)(\omega) = \frac{\overline{K(\omega)}}{|K(\omega)|^2 + \lambda(\omega)} \mathcal{F}(z)(\omega),
+$$
 
   which preserves high-SNR low/mid-frequency structures while suppressing high-frequency noise blow-up. The network predicts a zero-initialized scaled residual correction $F_\theta(z) = Wz + \alpha G_\theta(z)$ around this physical baseline.
-- **Cross-Scale Synthetic Image-Domain Supervision**: Coarse structures in the preliminary template retain high contrast after regularized inversion, whereas fine details are strongly attenuated in measurement-domain re-blurring losses. Downsampling preliminary reconstructions by factors $s \in \{0.5, 0.75\}$ maps clean coarse structures into sharp high-frequency targets $v$. Synthesizing degraded pairs $z = Av + \eta$ ($\eta \sim \mathcal{N}(0, \sigma_n^2 I)$) enables direct **image-domain** supervision $\|F_\theta(z) - v\|_2^2$ without $|K(\omega)|^2$ attenuation.
+- **Cross-Scale Synthetic Image-Domain Supervision**: Coarse structures in the preliminary template retain high contrast after regularized inversion, whereas fine details are strongly attenuated in measurement-domain re-blurring losses. Downsampling preliminary reconstructions by factors $s \in \{0.5, 0.75\}$ maps clean coarse structures into sharp high-frequency targets $v$. Synthesizing degraded pairs $z = Av + \eta$ ($\eta \sim \mathcal{N}(0, \sigma_n^2 I) $) enables direct **image-domain** supervision $\|F_\theta(z) - v\|_2^2$ without $|K(\omega)|^2$ attenuation.
 - **Consistency & Edge Refinement**: The modular prototype in [`code/`](./code/) integrates held-out grid-masked measurement losses, dual-mask prediction consistency, and periodic bicubic scale synthesis; our full benchmarked pipeline (Section 4 of [`doc/report.pdf`](./doc/report.pdf)) further incorporates patch-wise shared-threshold random quantization (unbiased and contrast-preserving in expectation), EMA weight averaging, multi-round template refresh, and 8-fold geometric test-time augmentation.
 
 ## Repository Structure
