@@ -1,59 +1,80 @@
-"""Reconstruct a masked image with a direct, identity-residual or inverse-residual DnCNN."""
+"""Three-resolution residual U-Net, initialized at the linear reconstruction."""
+
 import torch
 from torch import nn
-from torch.nn import functional as F
 
-from .operators import CircularBlur
-from .dncnn import DnCNN
+from . import camera
 
 
-class KnownBlur(CircularBlur):
-    def __init__(self, psf, shape, device="cpu", dtype=torch.float32):
-        super().__init__(psf, shape, device, dtype)
-        self.psf = torch.as_tensor(psf, dtype=dtype, device=device)
+def conv(a, b, k=3, circular=False):
+    return nn.Conv2d(a, b, k, padding=k // 2, padding_mode="circular" if circular else "zeros")
 
 
-def visible_fill3(observation, hidden):
-    """Fill from a periodic 3 x 3 visible mean, falling back to 0.5."""
-    visible = 1 - hidden
-    safe = observation * visible
-    num = F.avg_pool2d(F.pad(safe, (1,) * 4, mode="circular"), 3, stride=1)
-    den = F.avg_pool2d(F.pad(visible, (1,) * 4, mode="circular"), 3, stride=1)
-    fill = torch.where(den > 1e-8, num / den.clamp_min(1e-8), 0.5)
-    return safe + hidden * fill
-
-
-class Reconstruction(nn.Module):
-    """Apply the selected direct, identity-residual or inverse-residual map."""
-
-    def __init__(self, operator, setting):
+class Block(nn.Module):
+    def __init__(self, w, circular=False):
         super().__init__()
-        self.net = DnCNN(1, num_of_layers=8)
-        self.physical = setting.get("physical", False)
-        self.residual = self.physical or setting.get("identity_residual", False)
-        for module in self.net.modules():
-            if isinstance(module, nn.Conv2d):
-                module.padding_mode = "circular"
-        if self.residual and setting.get("zero_init", True):
-            nn.init.zeros_(self.net.dncnn[-1].weight)
-        self.register_buffer("psf", operator.psf.clone())
-        self.register_buffer("fixed_gamma", torch.tensor(
-            setting.get("gamma_c", 20.0) * setting["sigma"]**2 + 1e-6,
-            device=operator.psf.device))
-        self._operators = {}
+        self.net = nn.Sequential(
+            conv(w, w, 3, circular), nn.SiLU(inplace=True), conv(w, w, 3, circular)
+        )
 
-    def gamma(self):
-        return self.fixed_gamma
+    def forward(self, x):
+        return x + 0.25 * self.net(x)
 
-    def operator_for(self, image):
-        key = (tuple(image.shape[-2:]), str(image.device), image.dtype)
-        if key not in self._operators:
-            self._operators[key] = KnownBlur(self.psf, key[0], image.device, image.dtype)
-        return self._operators[key]
 
-    def forward(self, observation, hidden):
-        safe = visible_fill3(observation, hidden)
-        if not self.residual:
-            return 0.5 + 0.25 * self.net((safe - 0.5) / 0.25)
-        initial = self.operator_for(safe).inverse(safe, self.gamma()) if self.physical else safe
-        return initial + 0.25 * self.net((initial - 0.5) / 0.25)
+class Restore(nn.Module):
+    """Predict the correction in normalized residual units with additive skip connections."""
+
+    def __init__(self, width=32, blocks=(1, 1, 1), circular=False):
+        super().__init__()
+        self.head = conv(8, width, 3, circular)
+        enc = []
+        dec = []
+
+        def stack(w, k):
+            return nn.Sequential(*(Block(w, circular) for _ in range(k)))
+
+        w = width
+        for count in blocks[:-1]:
+            enc.append(nn.ModuleList([stack(w, count), nn.Conv2d(w, 2 * w, 2, stride=2)]))
+            dec.insert(
+                0, nn.ModuleList([nn.ConvTranspose2d(2 * w, w, 2, stride=2), stack(w, count)])
+            )
+            w *= 2
+        self.enc = nn.ModuleList(enc)
+        self.dec = nn.ModuleList(dec)
+        self.body = stack(w, blocks[-1])
+        self.tail = conv(width, 1, 3, circular)
+        nn.init.zeros_(self.tail.weight)
+        nn.init.zeros_(self.tail.bias)
+
+    def forward(self, z):
+        x = self.head(z)
+        skips = []
+        for block, down in self.enc:
+            y = block(x)
+            skips.append(y)
+            x = down(y)
+        x = self.body(x)
+        for (up, block), skip in zip(self.dec, reversed(skips)):
+            x = block(skip + up(x))
+        return self.tail(x).squeeze(1)
+
+
+def make_model(args):
+    return Restore(args.width, args.blocks, args.circular).to(
+        device=args.device, memory_format=torch.channels_last
+    )
+
+
+def infer(net, bank, y, index, symmetries=8, chunk=4):
+    """Correct the original observation after undoing the eight geometric transforms."""
+    base, features = bank.encode(camera.spectrum(y), index)
+    n = len(y)
+    views = torch.cat([camera.rotate(features, i) for i in range(symmetries)], 0)
+    outs = torch.cat(
+        [net(t.contiguous(memory_format=torch.channels_last)) for t in views.split(chunk)]
+    )
+    residual = torch.stack(
+        [camera.undo_rotate(out, i) for i, out in enumerate(outs.split(n))]
+    ).mean(0)
+    return base + bank.scale * residual
