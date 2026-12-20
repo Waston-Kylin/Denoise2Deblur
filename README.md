@@ -6,7 +6,7 @@
 
 ---
 
-**Denoise2Deblur** studies why blind-spot self-supervised denoising methods (*Noise2Void*, *Noise2Self*, *Self2Self*) cannot be directly transferred to general linear inverse problems ($A \neq I$), and develops single-image self-supervised deblurring algorithms that recover sharp details **from a single blurred and noisy observation without any external clean training data**.
+**Denoise2Deblur** studies why blind-spot self-supervised denoising methods (*Noise2Void*, *Noise2Self*, *Self2Self*) cannot be directly transferred to general linear inverse problems ($A \neq I$), and develops a single-image self-supervised deblurring solver that recovers sharp details **from a single blurred and noisy observation without any external clean training data or pretrained weights**.
 
 ![BSDS500 Deblurring Examples](./results/deblurring/figures/bsds500_selected_examples.png)
 *Visual comparison on BSDS500 under Gaussian blur ($\sigma_b = 1.6\text{ px}$) and additive white Gaussian noise ($\sigma_n = 25/255$).*
@@ -30,37 +30,34 @@ $$
 When **$A \neq I$**, however, extending self-supervised learning faces fundamental theoretical obstacles (analyzed in detail in Sections 2–3 of the [Project Report](./doc/report.pdf)):
 
 1. **Biased Observation Target**: $\mathbb{E}[y \mid u] = Au \neq u$; standard pixel-wise blind-spot losses converge to the degraded signal $Au$ rather than $u$.
-2. **Degenerate Data Consistency & Noise Amplification**: Minimizing $\|AF_{\theta(y)} - y\|_ 2^2$ directly allows $F_\theta(y) = A^{-1}y = u + A^{-1}n$, severely amplifying noise along small singular values while leaving null-space components $\ker(A)$ unidentifiable.
-3. **Measurement- vs. Image-Domain Risk Mismatch**: Even with held-out measurements $y_J$, the measurement error $\|A_J(\hat{u} - u)\|_ 2^2 = \sum_{i=1}^r \sigma_i^2 c_i^2$ down-weights high-frequency image errors by squared singular values $\sigma_i^2 \ll 1$ (see the [Interactive SVD Analysis](./doc/singular_value.html)).
-4. **Correlated Noise & Masking Ill-Conditioning**: Linear pre-reconstructions $z = By$ introduce spatial noise correlation ($Cov(Bn \mid u) = \tau^2 BB^ {\top} $), while masking measurements enlarges the null space ($\ker(A) \subseteq \ker(A_{J^c}) $).
+2. **Degenerate Data Consistency & Noise Amplification**: Minimizing $\|AF_\theta(y) - y\|_2^2$ directly allows $F_\theta(y) = A^{-1}y = u + A^{-1}n$, severely amplifying noise along small singular values while leaving null-space components $\ker(A)$ unidentifiable.
+3. **Measurement- vs. Image-Domain Risk Mismatch**: Even with held-out measurements $y_J$, the measurement error $\|A_J(\hat{u} - u)\|_2^2 = \sum_{i=1}^r \sigma_i^2 c_i^2$ down-weights high-frequency image errors by squared singular values $\sigma_i^2 \ll 1$ (see the [Interactive SVD Analysis](./doc/singular_value.html)).
+4. **Correlated Noise & Masking Ill-Conditioning**: Linear pre-reconstructions $z = By$ introduce spatial noise correlation ($\operatorname{Cov}(Bn \mid u) = \tau^2 BB^\top$), while masking measurements enlarges the null space ($\ker(A) \subseteq \ker(A_{J^c})$).
 
 ## Method Overview
 
-To address high-frequency loss attenuation and inverse noise amplification in **non-blind single-image deblurring** ($y = k * u + n$ with known blur kernel $k$ and noise level $\sigma_n$), our approach combines three key mechanisms:
+To address high-frequency loss attenuation and inverse noise amplification in **non-blind single-image deblurring** ($y = k * u + n$ with known blur kernel $k$ and noise level $\sigma_n$), our solver ([`code/`](./code/)) fits a fresh lightweight network directly to the single degraded observation via three core mechanisms:
 
-- **Regularized Linear Inversion & Scaled Residual Learning**: Instead of unconstrained inversion, we compute a frequency-domain Tikhonov/Wiener regularized inverse $Wz$:
+- **Regularized Linear Inversion & Scaled Residual U-Net**: Instead of unconstrained inversion, we compute a frequency-domain derivative-regularized linear inverse $Wz$:
 
 $$
-\mathcal{F}(Wz)(\omega) = \frac{\overline{K(\omega)}}{|K(\omega)|^2 + \lambda(\omega)} \mathcal{F}(z)(\omega),
+\mathcal{F}(Wz)(\omega) = \frac{\overline{K(\omega)}}{|K(\omega)|^2 + \lambda(\omega)} \mathcal{F}(z)(\omega), \qquad \lambda(\omega) = \frac{\sigma_n^2 \rho(\omega)^2}{c_0},
 $$
 
-  which preserves high-SNR low/mid-frequency structures while suppressing high-frequency noise blow-up. The network predicts a zero-initialized scaled residual correction $F_\theta(z) = Wz + \alpha G_\theta(z)$ around this physical baseline.
-- **Cross-Scale Synthetic Image-Domain Supervision**: Coarse structures in the preliminary template retain high contrast after regularized inversion, whereas fine details are strongly attenuated in measurement-domain re-blurring losses. Downsampling preliminary reconstructions by factors $s \in \{0.5, 0.75\}$ maps clean coarse structures into sharp high-frequency targets $v$. Synthesizing degraded pairs $z = Av + \eta$ ($\eta \sim \mathcal{N}(0, \sigma_n^2 I) $) enables direct **image-domain** supervision $\|F_\theta(z) - v\|_2^2$ without $|K(\omega)|^2$ attenuation.
-- **Consistency & Edge Refinement**: The modular prototype in [`code/`](./code/) integrates held-out grid-masked measurement losses, dual-mask prediction consistency, and periodic bicubic scale synthesis; our full benchmarked pipeline (Section 4 of [`doc/report.pdf`](./doc/report.pdf)) further incorporates patch-wise shared-threshold random quantization (unbiased and contrast-preserving in expectation), EMA weight averaging, multi-round template refresh, and 8-fold geometric test-time augmentation.
+  which preserves high-SNR low/mid-frequency structures while suppressing high-frequency noise blow-up. A zero-initialized three-resolution Residual U-Net ($32 / 64 / 128$ channels) takes an 8-channel filter-bank & camera descriptor representation $\Phi(z)$ and predicts a scaled residual correction $F_\theta(z) = Wz + 0.05\,G_\theta(\Phi(z))$.
+- **Two-Scale Synthetic Image-Domain Supervision**: Coarse structures in the preliminary template retain high contrast after regularized inversion, whereas fine details are strongly attenuated in measurement-domain re-blurring losses. Periodic bicubic downsampling of $64 \times 64$ patches by factors $s \in \{0.5, 0.75\}$ (with random contrast jitter) maps clean coarse structures into sharp high-frequency targets $v$. Synthesizing degraded pairs $z = Av + \eta$ ($\eta \sim \mathcal{N}(0, \sigma_n^2 I)$) enables direct **image-domain** residual training without $|K(\omega)|^2$ attenuation.
+- **Shared-Threshold Random Quantization & Iterative Template Refresh**: With probability $0.5$, each downsampled target patch undergoes shifted uniform quantization using a single shared bin width $\Delta \in [0.05, 0.25]$ and random offset $U \in [0, 1)$, sharpening gentle edge ramps into crisp steps while remaining unbiased and contrast-preserving in expectation. Each image is trained for $2{,}000$ AdamW steps with EMA weight averaging ($0.985$), refreshing the sampling template every $500$ steps via 8-fold dihedral test-time augmentation (accelerated with BF16 mixed precision and CUDA Graphs on GPU).
 
 ## Repository Structure
 
 ```text
 Denoise2Deblur/
-├── code/                               # Single-image self-supervised deblurring package & CLI
-│   ├── __main__.py                     # CLI entry point (prepare, train, predict, compare)
-│   ├── operators.py                    # FFT circular convolution, Tikhonov inversion & TV
-│   ├── model.py                        # Direct, identity-residual & inverse-residual DnCNN
-│   ├── masking.py                      # Held-out validation & grid training partitions
-│   ├── scale.py                        # Periodic bicubic downscaling ({0.5, 0.75}) for scale targets
-│   ├── losses.py                       # Masked observation, consistency, TV & synthetic scale losses
-│   ├── train.py                        # Per-image training loop, validation & checkpointing
-│   └── images.py                       # Benchmark degradation regimes & comparison plotting
+├── code/                               # Single-image self-supervised deblurring solver
+│   ├── __init__.py                     # Package exports (restore, METHOD)
+│   ├── __main__.py                     # CLI entry point (python -m code input.npz output.npz)
+│   ├── camera.py                       # Gaussian camera regimes, FFT filter bank & bicubic resampling
+│   ├── model.py                        # Three-resolution Residual U-Net & 8-view geometric TTA
+│   └── solver.py                       # 2,000-step two-scale patch solver, shared quantization & CUDA Graph
 ├── doc/                                # Project documentation
 │   ├── report.pdf                      # Full technical report (theory, method & experiments)
 │   ├── presentation.pdf                # Presentation slides
@@ -81,56 +78,20 @@ Denoise2Deblur/
 ## Dependencies
 
 - **Python** $\ge 3.10$
-- **PyTorch** $\ge 2.0$ (CUDA recommended for training; `code/` supports both `--device cuda` and `--device cpu`)
-- `numpy`, `scikit-image`, `Pillow`, `matplotlib`
-
-Install all required packages via `pip`:
+- **Core solver (`code/`)**: `torch` ($\ge 2.0$, CUDA recommended for BF16 & CUDA Graph acceleration; CPU also supported) and `numpy`
+- **Optional (sample data & denoising baseline scripts)**: `scikit-image`, `matplotlib`
 
 ```bash
-pip install torch numpy scikit-image Pillow matplotlib
+pip install torch numpy
+# Optional for sample image generation and denoising reproduction scripts:
+pip install scikit-image matplotlib
 ```
 
 ## Usage
 
 ### 1. Single-Image Self-Supervised Deblurring (`code/`)
 
-> **Note:** Because Python's standard library includes a built-in module named `code`, invoke the package as `Denoise2Deblur.code` with `PYTHONPATH=..` from the repository root (or `python -m Denoise2Deblur.code` from the parent directory).
-
-Run the complete four-step pipeline (prepare observation $\rightarrow$ self-supervised training $\rightarrow$ checkpoint inference $\rightarrow$ side-by-side visual evaluation) from the `Denoise2Deblur/` root directory:
-
-```bash
-# 1. Generate a blurred & noisy observation from a built-in sample ("camera" or "grass")
-#    or pass --image /path/to/photo.png for a 256x256 center crop.
-#    --with-reference stores the clean crop strictly for post-hoc PSNR/SSIM evaluation.
-PYTHONPATH=.. python -m Denoise2Deblur.code prepare \
-  --sample camera \
-  --regime standard_low \
-  --with-reference \
-  --output runs/demo_obs.npz
-
-# 2. Fit a fresh single-image self-supervised model to the degraded observation
-PYTHONPATH=.. python -m Denoise2Deblur.code train \
-  --data runs/demo_obs.npz \
-  --output runs/demo_fit \
-  --method full \
-  --steps 1500 \
-  --device auto
-
-# 3. Reconstruct the image from a saved per-image checkpoint
-PYTHONPATH=.. python -m Denoise2Deblur.code predict \
-  --data runs/demo_obs.npz \
-  --checkpoint runs/demo_fit/model_1500.pt \
-  --output runs/demo_pred.npz \
-  --device auto
-
-# 4. Render side-by-side visual comparison with PSNR and SSIM scores
-PYTHONPATH=.. python -m Denoise2Deblur.code compare \
-  --data runs/demo_obs.npz \
-  --prediction runs/demo_pred.npz \
-  --output runs/demo_compare.png
-```
-
-**Supported Degradation Regimes (`--regime`):**
+The solver restores a single $256 \times 256$ or $512 \times 512$ grayscale observation (pixel intensities scaled to $[0, 1]$) under one of the four documented Gaussian blur-noise regimes:
 
 | Regime | Gaussian PSF Size | Blur SD ($\sigma_b$) | Noise SD ($\sigma_n$) |
 | :--- | :---: | :---: | :---: |
@@ -139,18 +100,53 @@ PYTHONPATH=.. python -m Denoise2Deblur.code compare \
 | `strong_low` | $21 \times 21$ | $3.2\text{ px}$ | $5 / 255$ |
 | `strong_high` | $21 \times 21$ | $3.2\text{ px}$ | $25 / 255$ |
 
-**Supported Self-Supervised & Ablation Variants (`--method`):**
+#### Command-Line Interface
 
-| Method Flag | Physical Inverse Base | Dual-Mask Consistency | Multi-Scale Synthesis | TV Prior |
-| :--- | :---: | :---: | :---: | :---: |
-| `full` *(default)* | $\checkmark$ | $\checkmark$ | $\checkmark$ | — |
-| `direct` | — | — | — | — |
-| `tv` | — | — | — | $\checkmark$ |
-| `existing` | — | $\checkmark$ | $\checkmark$ | — |
-| `identity_residual` | Identity skip | $\checkmark$ | $\checkmark$ | — |
-| `physical` | $\checkmark$ | — | — | — |
-| `physical_scale` | $\checkmark$ | — | $\checkmark$ | — |
-| `physical_consistency` | $\checkmark$ | $\checkmark$ | — | — |
+Prepare an input `.npz` containing `observed` ($H \times W$ `float32`), `psf` (odd 2D Gaussian kernel summing to $1$), and `sigma` (noise standard deviation in $[0, 1]$), then run `python -m code` from the `Denoise2Deblur/` root directory:
+
+```bash
+# Example: synthesize a 512x512 blurred & noisy observation from skimage's camera image
+mkdir -p runs
+python -c "
+import numpy as np, torch
+from skimage import data
+from code.camera import REGIMES, get_kernel, psf_response
+
+clean = data.camera().astype(np.float32) / 255.0
+side, blur_sd, sigma = REGIMES['standard_high']
+psf = get_kernel(side, blur_sd)
+blurred = torch.fft.ifft2(
+    torch.fft.fft2(torch.from_numpy(clean)) * psf_response(torch.from_numpy(psf), clean.shape[0])
+).real.numpy()
+observed = (blurred + np.random.default_rng(0).normal(0, sigma, clean.shape)).astype(np.float32)
+np.savez_compressed('runs/demo_input.npz', observed=observed, psf=psf, sigma=sigma)
+"
+
+# Run 2,000-step single-image self-supervised restoration (--device: auto | cuda | cpu)
+python -m code runs/demo_input.npz runs/demo_output.npz --device auto
+```
+
+The output `.npz` archive stores:
+- `prediction`: final restored $H \times W$ `float32` image;
+- `linear`: initial regularized linear inverse estimate $Wy$;
+- `method`, `measurement`, `seconds`, `device`: solver identifier (`in_level_reduced-2000`), SHA-256 input fingerprint, `[setup_time, solve_time]` in seconds, and execution device.
+
+#### Python API
+
+You can also call `restore` directly in Python without intermediate files:
+
+```python
+from code import restore
+from code.camera import REGIMES, get_kernel
+
+side, blur_sd, sigma = REGIMES["standard_high"]
+psf = get_kernel(side, blur_sd)
+
+# observed: 256x256 or 512x512 float32 grayscale array
+result = restore(observed, psf, sigma, device="auto")
+restored_image = result["prediction"]
+linear_estimate = result["linear"]
+```
 
 ### 2. Reproducing Single-Image Denoising Baselines (`results/denoising_reproduction/`)
 
@@ -179,7 +175,7 @@ Mean deblurring performance across 4 degradation conditions on **BSDS500** ($200
 | Linear Estimate ($Wy$) | 23.378 | 0.5897 | 24.387 | 0.6152 |
 | BM3D-ADMM | 24.367 | 0.6640 | 25.733 | 0.7042 |
 | BM3D-HQS | 24.409 | 0.6671 | 25.796 | 0.7083 |
-| **Ours** | **None** | **24.498** | <u>0.6675</u> | <u>25.898</u> | <u>0.7096</u> |
+| **Ours** | **24.498** | <u>0.6675</u> | <u>25.898</u> | <u>0.7096</u> |
 | DRUNet-HQS *(pretrained)* | <u>24.486</u> | **0.6734** | **26.001** | **0.7178** |
 
 Full per-condition breakdowns, paired bootstrap $95\%$ confidence intervals, and ablation tables are stored in [`results/deblurring/data/`](./results/deblurring/data/) and [`results/deblurring/experimental_results.xlsx`](./results/deblurring/experimental_results.xlsx).
@@ -189,9 +185,8 @@ Full per-condition breakdowns, paired bootstrap $95\%$ confidence intervals, and
 | Document | Description |
 | :--- | :--- |
 | [Project Report (`doc/report.pdf`)](./doc/report.pdf) | Complete mathematical formulation, theoretical failure analysis for $A \neq I$, proposed single-image deblurring algorithm, and benchmark experiments. |
-| [Presentation Slides (`doc/presentation.pdf`)](./doc/presentation.pdf) | Slide deck summarizing the theoretical framework, key challenges, and visual insights. |
+| [Presentation Slides (`doc/presentation.pdf`)](./doc/presentation.pdf) | Slide deck summarizing the theoretical framework, key challenges, proposed method, and experimental findings. |
 | [Interactive SVD Analysis (`doc/singular_value.html`)](./doc/singular_value.html) | Interactive visualization demonstrating singular-value weighting between measurement-domain and image-domain reconstruction errors. |
-
 
 ## Key References
 
@@ -201,6 +196,6 @@ Full per-condition breakdowns, paired bootstrap $95\%$ confidence intervals, and
 - **ZSSR**: Shocher, A., Cohen, N., & Irani, M. (2018). *"Zero-Shot" Super-Resolution Using Deep Internal Learning*. CVPR 2018.
 - **Scale-Equivariant Imaging**: Scanvic, J., Davies, M., Abry, P., & Tachella, J. (2026). *Scale-Equivariant Imaging: Self-Supervised Learning for Image Super-Resolution and Deblurring*. IEEE TCI.
 
-## License & Acknowledgements
+## Acknowledgements
 
-The `DnCNN` module in [`code/dncnn.py`](./code/dncnn.py) is adapted from `czbiohub-sf/noise2self` under the BSD 3-Clause License (see [`code/LICENSE.noise2self`](./code/LICENSE.noise2self)). Reference implementations and original licenses for baseline denoising reproductions are preserved under [`results/denoising_reproduction/references/`](./results/denoising_reproduction/references/).
+Reference implementations and upstream open-source licenses for the single-image denoising reproductions (*Noise2Self*, *Noise2Void*, and *Self2Self*) are preserved under [`results/denoising_reproduction/references/`](./results/denoising_reproduction/references/).
