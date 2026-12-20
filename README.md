@@ -36,7 +36,7 @@ When **$A \neq I$**, however, extending self-supervised learning faces fundament
 
 ## Method Overview
 
-To address high-frequency loss attenuation and inverse noise amplification in **non-blind single-image deblurring** ($y = k * u + n$ with known blur kernel $k$ and noise level $\sigma_n$), our solver ([`code/`](./code/)) fits a fresh lightweight network directly to the single degraded observation via three core mechanisms:
+To address high-frequency loss attenuation and inverse noise amplification in **non-blind single-image deblurring** ($y = k * u + n$ with known blur kernel $k$ and noise level $\sigma_n$), our solver ([`code/deblur/`](./code/deblur/)) fits a fresh lightweight network directly to the single degraded observation via three core mechanisms:
 
 - **Regularized Linear Inversion & Scaled Residual U-Net**: Instead of unconstrained inversion, we compute a frequency-domain derivative-regularized linear inverse $Wz$:
 
@@ -52,12 +52,21 @@ $$
 
 ```text
 Denoise2Deblur/
-├── code/                               # Single-image self-supervised deblurring solver
-│   ├── __init__.py                     # Package exports (restore, METHOD)
-│   ├── __main__.py                     # CLI entry point (python -m code input.npz output.npz)
-│   ├── camera.py                       # Gaussian camera regimes, FFT filter bank & bicubic resampling
-│   ├── model.py                        # Three-resolution Residual U-Net & 8-view geometric TTA
-│   └── solver.py                       # 2,000-step two-scale patch solver, shared quantization & CUDA Graph
+├── code/
+│   ├── deblur/                         # Standalone single-image self-supervised deblurring solver
+│   │   ├── __init__.py                 # Package exports (restore, METHOD)
+│   │   ├── __main__.py                 # CLI entry point (python -m deblur input.npz output.npz)
+│   │   ├── camera.py                   # Gaussian camera regimes, FFT filter bank & bicubic resampling
+│   │   ├── model.py                    # Three-resolution Residual U-Net & 8-view geometric TTA
+│   │   └── solver.py                   # 2,000-step two-scale patch solver, shared quantization & CUDA Graph
+│   └── supplement/                     # Benchmark preparation, baselines, ablations & paired scoring
+│       ├── __main__.py                 # Unified runner for all baselines, proposed solver & ablations
+│       ├── prepare.py                  # Observation & isolated reference builder (camera, BSDS500, DIV2K)
+│       ├── course.py                   # Single-image DnCNN controls (Direct + A, + TV, Masked + A)
+│       ├── classical.py                # Model-based & PnP controls (BM3D-HQS, BM3D-ADMM, DRUNet-HQS)
+│       ├── drunet.py                   # Grayscale UNetRes loader for pretrained DPIR weights
+│       ├── fit.py                      # Four single-component ablation variants of PatchSolver
+│       └── score.py                    # PSNR/SSIM evaluation & 20,000-resample paired bootstrap CIs
 ├── doc/                                # Project documentation
 │   ├── report.pdf                      # Full technical report (theory, method & experiments)
 │   ├── presentation.pdf                # Presentation slides
@@ -78,20 +87,21 @@ Denoise2Deblur/
 ## Dependencies
 
 - **Python** $\ge 3.10$
-- **Core solver (`code/`)**: `torch` ($\ge 2.0$, CUDA recommended for BF16 & CUDA Graph acceleration; CPU also supported) and `numpy`
-- **Optional (sample data & denoising baseline scripts)**: `scikit-image`, `matplotlib`
+- **Core solver (`code/deblur/`)**: `torch` ($\ge 2.0$, CUDA with BF16 recommended; CPU FP32 supported) and `numpy`
+- **Benchmark prep, scoring & denoising scripts (`code/supplement/`, `results/denoising_reproduction/`)**: `Pillow`, `scikit-image`, `matplotlib`
+- **Optional external PnP comparators**:
+  - `bm3d==4.0.3` and `bm4d==4.2.5` for `BM3D-HQS` (`hqs`) and `BM3D-ADMM` (`admm`)
+  - Official DPIR grayscale checkpoint [`drunet_gray.pth`](https://github.com/cszn/DPIR) for pretrained `DRUNet-HQS` (`drunet`)
 
 ```bash
-pip install torch numpy
-# Optional for sample image generation and denoising reproduction scripts:
-pip install scikit-image matplotlib
+pip install torch numpy Pillow scikit-image matplotlib
+# Optional for BM3D-HQS / BM3D-ADMM baselines:
+pip install bm3d==4.0.3 bm4d==4.2.5
 ```
 
 ## Usage
 
-### 1. Single-Image Self-Supervised Deblurring (`code/`)
-
-The solver restores a single $256 \times 256$ or $512 \times 512$ grayscale observation (pixel intensities scaled to $[0, 1]$) under one of the four documented Gaussian blur-noise regimes:
+Run all `deblur` and `supplement` commands from the [`code/`](./code/) directory. The solver supports $256 \times 256$ and $512 \times 512$ grayscale observations (intensities in $[0, 1]$) across four Gaussian blur-noise regimes:
 
 | Regime | Gaussian PSF Size | Blur SD ($\sigma_b$) | Noise SD ($\sigma_n$) |
 | :--- | :---: | :---: | :---: |
@@ -100,55 +110,72 @@ The solver restores a single $256 \times 256$ or $512 \times 512$ grayscale obse
 | `strong_low` | $21 \times 21$ | $3.2\text{ px}$ | $5 / 255$ |
 | `strong_high` | $21 \times 21$ | $3.2\text{ px}$ | $25 / 255$ |
 
-#### Command-Line Interface
-
-Prepare an input `.npz` containing `observed` ($H \times W$ `float32`), `psf` (odd 2D Gaussian kernel summing to $1$), and `sigma` (noise standard deviation in $[0, 1]$), then run `python -m code` from the `Denoise2Deblur/` root directory:
+### 1. Quick Start & Standalone Solver (`code/deblur/`)
 
 ```bash
-# Example: synthesize a 512x512 blurred & noisy observation from skimage's camera image
-mkdir -p runs
-python -c "
-import numpy as np, torch
-from skimage import data
-from code.camera import REGIMES, get_kernel, psf_response
+cd code
 
-clean = data.camera().astype(np.float32) / 255.0
-side, blur_sd, sigma = REGIMES['standard_high']
-psf = get_kernel(side, blur_sd)
-blurred = torch.fft.ifft2(
-    torch.fft.fft2(torch.from_numpy(clean)) * psf_response(torch.from_numpy(psf), clean.shape[0])
-).real.numpy()
-observed = (blurred + np.random.default_rng(0).normal(0, sigma, clean.shape)).astype(np.float32)
-np.savez_compressed('runs/demo_input.npz', observed=observed, psf=psf, sigma=sigma)
-"
+# Prepare the built-in camera demo (writes 4 degraded NPZs to inputs/ and clean NPY to references/)
+python -m supplement.prepare --output ../runs/demo
 
-# Run 2,000-step single-image self-supervised restoration (--device: auto | cuda | cpu)
-python -m code runs/demo_input.npz runs/demo_output.npz --device auto
+# Restore a single observation NPZ directly with the standalone solver (--device: auto | cuda | cpu)
+python -m deblur \
+  ../runs/demo/inputs/camera_standard_high_s8100.npz \
+  ../runs/demo/camera_restored.npz \
+  --device auto
 ```
 
-The output `.npz` archive stores:
-- `prediction`: final restored $H \times W$ `float32` image;
-- `linear`: initial regularized linear inverse estimate $Wy$;
-- `method`, `measurement`, `seconds`, `device`: solver identifier (`in_level_reduced-2000`), SHA-256 input fingerprint, `[setup_time, solve_time]` in seconds, and execution device.
+Each input `.npz` contains `observed` ($H \times W$ `float32`), `psf` (odd 2D Gaussian kernel summing to $1$), and `sigma` (noise SD in $[0, 1]$). The output `.npz` contains `prediction` (restored image), `linear` (initial regularized inverse $Wy$), `method` (`in_level_reduced-2000`), `measurement` (SHA-256 input fingerprint), `seconds`, and `device`.
 
-#### Python API
-
-You can also call `restore` directly in Python without intermediate files:
+You can also invoke `deblur.restore` directly in Python (with `code/` as the working directory or on `PYTHONPATH`):
 
 ```python
-from code import restore
-from code.camera import REGIMES, get_kernel
+from deblur import restore
+from deblur.camera import REGIMES, get_kernel
 
 side, blur_sd, sigma = REGIMES["standard_high"]
-psf = get_kernel(side, blur_sd)
-
-# observed: 256x256 or 512x512 float32 grayscale array
-result = restore(observed, psf, sigma, device="auto")
-restored_image = result["prediction"]
-linear_estimate = result["linear"]
+result = restore(observed, get_kernel(side, blur_sd), sigma, device="auto")
+restored_image, linear_estimate = result["prediction"], result["linear"]
 ```
 
-### 2. Reproducing Single-Image Denoising Baselines (`results/denoising_reproduction/`)
+### 2. Benchmark Comparisons, Ablations & Paired Scoring (`code/supplement/`)
+
+`supplement` runs any baseline or ablation over either a single `.npz` file or a directory of observations, and evaluates predictions against isolated clean references with 20,000-resample paired bootstrap $95\%$ confidence intervals:
+
+```bash
+cd code
+
+# Run baseline and proposed solver on the prepared demo folder
+python -m supplement direct ../runs/demo/inputs ../runs/demo/direct
+python -m supplement full   ../runs/demo/inputs ../runs/demo/full
+
+# Score PSNR & SSIM (overall and per regime) with paired difference (full minus direct)
+python -m supplement.score ../runs/demo ../runs/demo/full --baseline ../runs/demo/direct
+```
+
+To prepare the full benchmark splits used in the report ($800$ BSDS500 test cases, $400$ DIV2K cases, and $64$ development cases):
+
+```bash
+python -m supplement.prepare --split test --bsds /path/to/BSDS500/data/images --output ../runs/test
+python -m supplement.prepare --split div2k --div2k /path/to/DIV2K_valid_HR --output ../runs/div2k
+python -m supplement.prepare --split development --bsds /path/to/BSDS500/data/images --kodak /path/to/kodak --output ../runs/dev
+```
+
+**Available `python -m supplement <method>` Options:**
+
+| Category | Method Flag | Description |
+| :--- | :--- | :--- |
+| **Linear & Raw** | `input` / `linear` | Degraded observation $y$ / regularized linear inverse $Wy$ |
+| **DnCNN Controls** | `direct` / `tv` / `masked` | `Direct + A` (100 steps), `Direct + A + TV` (50 steps), `Masked + A` (300 steps) |
+| **Classical PnP** | `admm` / `hqs` | `BM3D-ADMM` and `BM3D-HQS` (24 CPU iterations; requires `bm3d`, `bm4d`) |
+| **Pretrained PnP** | `drunet` | `DRUNet-HQS` (16 iterations; pass `--weights /path/to/drunet_gray.pth`) |
+| **Proposed** | `full` | Unmodified proposed solver (`deblur.restore`, 2,000 steps) |
+| **Ablations** | `native` | Sample training patches at native scale ($1.0$) only |
+| | `raw-skip` | Replace $Wz$ with raw input $z$ as the additive residual base |
+| | `raw-template` | Use raw observation $y$ instead of $Wy$ as the initial template |
+| | `dual-noq` | Disable patch-wise shared-threshold random quantization |
+
+### 3. Reproducing Single-Image Denoising Baselines (`results/denoising_reproduction/`)
 
 To reproduce the single-image self-supervised denoising baselines (*Noise2Self*, *Noise2Void*, and *Self2Self*) on the `Cameraman` image ($\sigma_n = 0.1$, CUDA required):
 
@@ -196,6 +223,8 @@ Full per-condition breakdowns, paired bootstrap $95\%$ confidence intervals, and
 - **ZSSR**: Shocher, A., Cohen, N., & Irani, M. (2018). *"Zero-Shot" Super-Resolution Using Deep Internal Learning*. CVPR 2018.
 - **Scale-Equivariant Imaging**: Scanvic, J., Davies, M., Abry, P., & Tachella, J. (2026). *Scale-Equivariant Imaging: Self-Supervised Learning for Image Super-Resolution and Deblurring*. IEEE TCI.
 
-## Acknowledgements
+## License & Acknowledgements
 
-Reference implementations and upstream open-source licenses for the single-image denoising reproductions (*Noise2Self*, *Noise2Void*, and *Self2Self*) are preserved under [`results/denoising_reproduction/references/`](./results/denoising_reproduction/references/).
+- The 8-layer `DnCNN` control in [`code/supplement/course.py`](./code/supplement/course.py) is adapted from `czbiohub-sf/noise2self` under the MIT License (see [`code/supplement/LICENSE.noise2self`](./code/supplement/LICENSE.noise2self)).
+- The grayscale `UNetRes` comparator in [`code/supplement/drunet.py`](./code/supplement/drunet.py) is adapted from `cszn/DPIR` under the MIT License (see [`code/supplement/LICENSE.dpir`](./code/supplement/LICENSE.dpir)).
+- Reference implementations and upstream open-source licenses for the single-image denoising reproductions (*Noise2Self*, *Noise2Void*, and *Self2Self*) are preserved under [`results/denoising_reproduction/references/`](./results/denoising_reproduction/references/).
